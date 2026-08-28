@@ -14,6 +14,8 @@ import (
 
 	"github.com/nats-io/nats.go"
 
+	"github.com/impire-io/soulstream-inference/adapter/anthropic"
+	"github.com/impire-io/soulstream-inference/adapter/openai"
 	"github.com/impire-io/soulstream-inference/adapter/standin"
 	"github.com/impire-io/soulstream-inference/door"
 	"github.com/impire-io/soulstream-inference/instance"
@@ -47,9 +49,9 @@ func usage() {
 	fmt.Fprintln(os.Stderr, `soulstream-inference — the realm serves its agents' thinking
 
 Usage:
-  soulstream-inference serve --nats URL [--model NAME] [--capability chat] [--tags k:v,...]
-                                              run one instance (stand-in adapter; real
-                                              adapters arrive with M2)
+  soulstream-inference serve --nats URL [--adapter standin|anthropic|openai] [--model NAME]
+                             [--base-url URL] [--api-key-env VAR] [--capability chat] [--tags k:v,...]
+                                              run one instance — one model behind one adapter
   soulstream-inference door  --nats URL --listen ADDR --key KEY
                                               run the door harnesses think through
   soulstream-inference version`)
@@ -58,10 +60,47 @@ Usage:
 func cmdServe(args []string) error {
 	fs := flag.NewFlagSet("serve", flag.ExitOnError)
 	natsURL := fs.String("nats", nats.DefaultURL, "NATS URL")
-	model := fs.String("model", "standin", "the model this instance wraps")
+	adapterName := fs.String("adapter", "standin", "standin | anthropic | openai")
+	model := fs.String("model", "", "the model this instance wraps (required for real adapters)")
+	baseURL := fs.String("base-url", "", "provider endpoint override (an explicit URL makes openai keyless-legal — a local runtime)")
+	keyEnv := fs.String("api-key-env", "", "environment variable holding the provider key (default per adapter: ANTHROPIC_API_KEY / OPENAI_API_KEY)")
 	capability := fs.String("capability", "chat", "the capability pool this instance serves")
 	tags := fs.String("tags", "", "instance tags, k:v comma-separated")
 	_ = fs.Parse(args)
+
+	// The custody line at the binary's scale: the deployment hands the key
+	// to the process's environment and names the variable; the adapter
+	// still sees construction-time config only.
+	readKey := func(def string) string {
+		name := *keyEnv
+		if name == "" {
+			name = def
+		}
+		return os.Getenv(name)
+	}
+	var ad instance.Adapter
+	var err error
+	switch *adapterName {
+	case "standin":
+		m := *model
+		if m == "" {
+			m = "standin"
+		}
+		ad = standin.New(m)
+	case "anthropic":
+		ad, err = anthropic.New(anthropic.Config{
+			APIKey: readKey("ANTHROPIC_API_KEY"), BaseURL: *baseURL, Model: *model,
+		})
+	case "openai":
+		ad, err = openai.New(openai.Config{
+			APIKey: readKey("OPENAI_API_KEY"), BaseURL: *baseURL, Model: *model,
+		})
+	default:
+		return fmt.Errorf("serve: unknown adapter %q — standin, anthropic or openai", *adapterName)
+	}
+	if err != nil {
+		return err
+	}
 
 	nc, err := nats.Connect(*natsURL)
 	if err != nil {
@@ -70,11 +109,11 @@ func cmdServe(args []string) error {
 	defer nc.Close()
 	in, err := instance.Serve(nc, instance.Config{
 		Capability: *capability, Tags: *tags, Formats: "text/plain,application/json",
-	}, standin.New(*model))
+	}, ad)
 	if err != nil {
 		return err
 	}
-	fmt.Printf("instance %s serving %s as model %q\n", in.ID(), *capability, *model)
+	fmt.Printf("instance %s serving %s as model %q (%s)\n", in.ID(), *capability, ad.Model(), *adapterName)
 	waitForSignal()
 	return in.Stop()
 }
