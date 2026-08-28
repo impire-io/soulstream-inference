@@ -1,4 +1,4 @@
-.PHONY: fmt tidy build test test-live lint check
+.PHONY: fmt tidy build test test-live test-live-anthropic lint check
 
 # Stamp the binary with a real version for local builds; goreleaser sets the tag
 # on release. Override with `make build VERSION=x.y.z`.
@@ -25,6 +25,12 @@ test:
 # Not part of the default gate — CI has no harness; a person's machine does.
 test-live:
 	SOULSTREAM_INFERENCE_LIVE=1 go test -run TestDoorLiveHarness -v ./door/
+
+# The provider arm: a real credential, a real model, one answer through the
+# plane. Fails rather than skips when the key is absent — running it is a
+# person's deliberate act, so a green run means the provider answered.
+test-live-anthropic:
+	SOULSTREAM_INFERENCE_LIVE=1 go test -tags live -run TestAnthropicLiveProvider -v ./adapter/anthropic/
 
 lint:
 	golangci-lint run

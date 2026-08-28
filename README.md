@@ -41,7 +41,8 @@ repository is the code.
 | `wire` | The grammar and the body contract: headers, frame builders with enforced invariants, the per-frame payload budget, the transcript codec. |
 | `client` | The caller's side: the one `Collect` loop for every reply shape, `Resolve` over the micro discovery surface, the catalogue `Descriptor` (names, not routes). |
 | `instance` | The plane's server side: the `Adapter` seam, `Serve` registering anycast + unicast endpoints, the reply shaped by the caller's wish overruled by the payload budget. |
-| `adapter/standin` | The deterministic stand-in every hermetic gate runs against. Real providers arrive as sibling adapters (M2). |
+| `adapter/standin` | The deterministic stand-in every hermetic gate runs against. |
+| `adapter/anthropic` | The first real provider: transcript to Messages API, the provider's SSE consumed as it arrives, credential handed in at construction. |
 | `door` | The HTTP front harnesses think through: Messages-API shape, key auth, SSE + one-shot. Custodies nothing. |
 | `cmd/soulstream-inference` | `serve` (one instance), `door`, `version`. |
 
