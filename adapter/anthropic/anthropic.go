@@ -21,18 +21,21 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/impire-io/soulstream-inference/internal/providercode"
 	"github.com/impire-io/soulstream-inference/wire"
 )
 
 // Error codes this adapter may put on an error terminator, beyond wire's
-// own. They live here and not in wire because wire's vocabulary is
+// own. They live outside wire because wire's vocabulary is
 // provider-agnostic: the grammar names conditions the plane itself can
 // reach, and a provider refusing a credential is not one of them. The
 // instance carries a *wire.StreamError's code verbatim, so an adapter's own
-// word travels the wire without wire having to know it.
+// word travels the wire without wire having to know it. The literal is
+// shared with every other adapter (internal/providercode) so the string a
+// caller matches on cannot drift between providers.
 const (
-	ErrCodeProviderAuth        = "provider_auth"
-	ErrCodeProviderRateLimited = "provider_rate_limited"
+	ErrCodeProviderAuth        = providercode.Auth
+	ErrCodeProviderRateLimited = providercode.RateLimited
 )
 
 const (
