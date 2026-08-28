@@ -1,4 +1,4 @@
-.PHONY: fmt tidy build test test-live test-live-anthropic lint check
+.PHONY: fmt tidy build test test-live test-live-anthropic test-live-openai lint check
 
 # Stamp the binary with a real version for local builds; goreleaser sets the tag
 # on release. Override with `make build VERSION=x.y.z`.
@@ -31,6 +31,13 @@ test-live:
 # person's deliberate act, so a green run means the provider answered.
 test-live-anthropic:
 	SOULSTREAM_INFERENCE_LIVE=1 go test -tags live -run TestAnthropicLiveProvider -v ./adapter/anthropic/
+
+# The same arm for the Chat Completions dialect. OPENAI_BASE_URL points it at
+# any server that speaks it (Ollama, vLLM, LM Studio, llama.cpp), and with a
+# base URL set OPENAI_API_KEY may be empty — a local runtime is keyless.
+# OPENAI_MODEL overrides the default gpt-4o-mini.
+test-live-openai:
+	SOULSTREAM_INFERENCE_LIVE=1 go test -tags live -run TestOpenAILiveProvider -v ./adapter/openai/
 
 lint:
 	golangci-lint run

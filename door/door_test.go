@@ -21,6 +21,17 @@ const realmKey = "sk-realm-test-key"
 
 func startPlane(t *testing.T) (*nats.Conn, *httptest.Server) {
 	t.Helper()
+	ad := standin.New("door-model")
+	ad.Answer = "DOOR-MARK-91 the answer"
+	return startPlaneWith(t, ad, nil)
+}
+
+// startPlaneWith raises the same plane behind an adapter of the test's
+// choosing and a door the test may configure — the hooks (Route, Models)
+// are what the product wiring fills in, so a gate that exercises them has to
+// supply them.
+func startPlaneWith(t *testing.T, ad instance.Adapter, mod func(*door.Door)) (*nats.Conn, *httptest.Server) {
+	t.Helper()
 	opts := &server.Options{Host: "127.0.0.1", Port: -1, NoLog: true, NoSigs: true}
 	ns, err := server.NewServer(opts)
 	if err != nil {
@@ -38,8 +49,6 @@ func startPlane(t *testing.T) (*nats.Conn, *httptest.Server) {
 		t.Fatal(err)
 	}
 	t.Cleanup(ncInstance.Close)
-	ad := standin.New("door-model")
-	ad.Answer = "DOOR-MARK-91 the answer"
 	in, err := instance.Serve(ncInstance, instance.Config{Capability: "chat"}, ad)
 	if err != nil {
 		t.Fatal(err)
@@ -52,6 +61,9 @@ func startPlane(t *testing.T) (*nats.Conn, *httptest.Server) {
 	}
 	t.Cleanup(ncDoor.Close)
 	d := &door.Door{Conn: ncDoor, Authorize: func(k string) bool { return k == realmKey }}
+	if mod != nil {
+		mod(d)
+	}
 	h, err := d.Handler()
 	if err != nil {
 		t.Fatal(err)
