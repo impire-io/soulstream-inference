@@ -43,15 +43,22 @@ repository is the code.
 | `instance` | The plane's server side: the `Adapter` seam, `Serve` registering anycast + unicast endpoints, the reply shaped by the caller's wish overruled by the payload budget. |
 | `adapter/standin` | The deterministic stand-in every hermetic gate runs against. |
 | `adapter/anthropic` | The first real provider: transcript to Messages API, the provider's SSE consumed as it arrives, credential handed in at construction. |
-| `door` | The HTTP front harnesses think through: Messages-API shape, key auth, SSE + one-shot. Custodies nothing. |
+| `adapter/openai` | The Chat Completions dialect — OpenAI, Ollama, vLLM, LM Studio, llama.cpp. Keyless against an explicit base URL, because a local runtime authenticates nobody. |
+| `door` | The HTTP front harnesses think through, in both shapes: Messages API (`/v1/messages`, `X-Api-Key`) and Chat Completions (`/v1/chat/completions`, `/v1/models`, `Authorization: Bearer`). One realm-key check, SSE + one-shot on each. Custodies nothing. |
 | `cmd/soulstream-inference` | `serve` (one instance), `door`, `version`. |
 
 ## Gates
 
 ```
-make check       # fmt tidy build test lint — hermetic, no provider anywhere
-make test-live   # the real-harness arm: claude on PATH thinks through the door
+make check              # fmt tidy build test lint — hermetic, no provider anywhere
+make test-live          # the real-harness arm: claude on PATH thinks through the door
+make test-live-anthropic  # the provider arm: ANTHROPIC_API_KEY, one real answer
+make test-live-openai     # the same for the Chat Completions dialect: OPENAI_API_KEY,
+                          # or OPENAI_BASE_URL alone for a keyless local runtime
 ```
+
+The live arms fail rather than skip when their gate is not met — running one
+is a person's deliberate act, so a green run means the provider answered.
 
 ## License
 
