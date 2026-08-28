@@ -92,6 +92,11 @@ func NumberParam(p Params, key string) (float64, bool) {
 		return float64(n), true
 	case int64:
 		return float64(n), true
+	case json.Number:
+		// A caller assembling a transcript through a decoder with
+		// UseNumber() must not silently lose its parameters.
+		f, err := n.Float64()
+		return f, err == nil
 	}
 	return 0, false
 }

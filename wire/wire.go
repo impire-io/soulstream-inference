@@ -40,11 +40,14 @@ const (
 	// HeaderProgress marks an empty-payload control frame that is not a
 	// terminator: the stream continues past it.
 	HeaderProgress = "Infer-Progress"
-	// HeaderStopReason and HeaderUsageOut carry the outcome — on the
-	// terminator of a stream, or on the single message of a one-shot —
-	// where middleware can read them without touching a body.
+	// HeaderStopReason, HeaderUsageOut and HeaderUsageIn carry the
+	// outcome — on the terminator of a stream, or on the single message
+	// of a one-shot — where middleware can read them without touching a
+	// body. Input usage rides too: the door's metering needs a truthful
+	// prompt-token source, and the adapters have the number.
 	HeaderStopReason = "Infer-Stop-Reason"
 	HeaderUsageOut   = "Infer-Usage-Output-Tokens"
+	HeaderUsageIn    = "Infer-Usage-Input-Tokens"
 	// HeaderErrorCode qualifies an error terminator.
 	HeaderErrorCode = "Infer-Error-Code"
 	// HeaderModel names the model an instance wraps — informative,
@@ -73,11 +76,14 @@ const (
 )
 
 // Final is what an adapter reports when a generation completes: why it
-// stopped and what it cost. The instance stamps it onto the terminator or
-// the one-shot reply, where middleware reads it without touching a body.
+// stopped and what it cost, both directions. The instance stamps it onto
+// the terminator or the one-shot reply, where middleware reads it without
+// touching a body — and a Final returned beside an error still meters
+// whatever was known when the generation broke.
 type Final struct {
 	StopReason string
 	UsageOut   int
+	UsageIn    int
 }
 
 // Result is what one call yields, whichever shape the reply took.
@@ -88,6 +94,7 @@ type Result struct {
 	Status     string
 	StopReason string
 	UsageOut   int
+	UsageIn    int
 	Model      string
 }
 

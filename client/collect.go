@@ -28,6 +28,22 @@ import (
 // returns the partial Result AND a *wire.StreamError: the output already
 // delivered stands, marked incomplete.
 func Collect(nc *nats.Conn, subject string, body []byte, stream bool, timeout time.Duration) (wire.Result, error) {
+	return run(nc, subject, body, stream, timeout, nil)
+}
+
+// Stream is Collect with the chunks delivered as they arrive — the seam an
+// interactive surface needs: without it a door flattens the plane's whole
+// stream into one delta after the answer already exists. onChunk sees every
+// content chunk in order (a one-shot reply arrives as one chunk — the
+// caller cannot tell and does not need to); an onChunk error abandons the
+// consumption. The returned Result still carries the assembled text and
+// the outcome, exactly as Collect's would.
+func Stream(nc *nats.Conn, subject string, body []byte, timeout time.Duration, onChunk func([]byte) error) (wire.Result, error) {
+	return run(nc, subject, body, true, timeout, onChunk)
+}
+
+// run is the one loop both entries share; onChunk nil means collect-only.
+func run(nc *nats.Conn, subject string, body []byte, stream bool, timeout time.Duration, onChunk func([]byte) error) (wire.Result, error) {
 	var res wire.Result
 
 	inbox := nats.NewInbox()
@@ -71,12 +87,18 @@ func Collect(nc *nats.Conn, subject string, body []byte, stream bool, timeout ti
 			// unnumbered. Correlation is the completion signal — no
 			// terminator follows.
 			if first && seq == "" {
+				if onChunk != nil {
+					if err := onChunk(msg.Data); err != nil {
+						return res, err
+					}
+				}
 				res.Text = string(msg.Data)
 				res.Frames = 1
 				res.Complete = true
 				res.Status = wire.StatusDone
 				res.StopReason = msg.Header.Get(wire.HeaderStopReason)
 				res.UsageOut = wire.HeaderInt(msg.Header, wire.HeaderUsageOut)
+				res.UsageIn = wire.HeaderInt(msg.Header, wire.HeaderUsageIn)
 				res.Model = msg.Header.Get(wire.HeaderModel)
 				return res, nil
 			}
@@ -94,6 +116,11 @@ func Collect(nc *nats.Conn, subject string, body []byte, stream bool, timeout ti
 				return res, wire.NewProtocolError("%s jumped to %q after %d — a frame was lost", wire.HeaderSeq, seq, lastSeq)
 			}
 			lastSeq = n
+			if onChunk != nil {
+				if err := onChunk(msg.Data); err != nil {
+					return res, err
+				}
+			}
 			text.WriteString(string(msg.Data))
 			res.Frames = n
 			continue
@@ -120,6 +147,7 @@ func Collect(nc *nats.Conn, subject string, body []byte, stream bool, timeout ti
 		res.Status = status
 		res.StopReason = msg.Header.Get(wire.HeaderStopReason)
 		res.UsageOut = wire.HeaderInt(msg.Header, wire.HeaderUsageOut)
+		res.UsageIn = wire.HeaderInt(msg.Header, wire.HeaderUsageIn)
 		if m := msg.Header.Get(wire.HeaderModel); m != "" {
 			res.Model = m
 		}

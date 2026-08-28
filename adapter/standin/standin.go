@@ -43,11 +43,16 @@ func (a *Adapter) Generate(_ context.Context, t wire.Transcript, emit func([]byt
 	if a.Answer != "" {
 		out = report + "\n" + a.Answer
 	}
+	// The stand-in meters deterministically: input is the context's
+	// message count, output the reply's word count — numbers a test can
+	// predict, which is the whole point of a stand-in.
+	final := wire.Final{StopReason: wire.StopEnd,
+		UsageOut: len(strings.Fields(out)), UsageIn: len(t.Messages)}
 	if a.ChunkSize <= 0 {
 		if err := emit([]byte(out)); err != nil {
 			return wire.Final{}, err
 		}
-		return wire.Final{StopReason: wire.StopEnd, UsageOut: len(strings.Fields(out))}, nil
+		return final, nil
 	}
 	for off := 0; off < len(out); off += a.ChunkSize {
 		end := min(off+a.ChunkSize, len(out))
@@ -55,5 +60,5 @@ func (a *Adapter) Generate(_ context.Context, t wire.Transcript, emit func([]byt
 			return wire.Final{}, err
 		}
 	}
-	return wire.Final{StopReason: wire.StopEnd, UsageOut: len(strings.Fields(out))}, nil
+	return final, nil
 }

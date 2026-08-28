@@ -186,10 +186,10 @@ func (a *Adapter) request(t wire.Transcript) ([]byte, error) {
 
 	// Params are provider request properties; the plane forwarded them
 	// uninterpreted and this is where they land.
-	if n, ok := numberParam(t.Params, "max_tokens"); ok && n > 0 {
+	if n, ok := wire.NumberParam(t.Params, "max_tokens"); ok && n > 0 {
 		req.MaxTokens = int(n)
 	}
-	if temp, ok := numberParam(t.Params, "temperature"); ok {
+	if temp, ok := wire.NumberParam(t.Params, "temperature"); ok {
 		// Passed through as given. Current provider models refuse a
 		// non-default temperature with a 400 — the parameter belongs to the
 		// caller's model choice, so the adapter forwards rather than filters.
@@ -202,26 +202,6 @@ func (a *Adapter) request(t wire.Transcript) ([]byte, error) {
 	// which level is a naming decision, not a translation, so effort is
 	// dropped silently until it is made.
 	return json.Marshal(req)
-}
-
-// numberParam reads a numeric parameter. A decoded body lands every JSON
-// number in a float64, but a transcript assembled in-process carries Go's
-// own numeric types, so both are read.
-func numberParam(p wire.Params, name string) (float64, bool) {
-	switch v := p[name].(type) {
-	case float64:
-		return v, true
-	case float32:
-		return float64(v), true
-	case int:
-		return float64(v), true
-	case int64:
-		return float64(v), true
-	case json.Number:
-		f, err := v.Float64()
-		return f, err == nil
-	}
-	return 0, false
 }
 
 // streamEvent is the provider's SSE payload, read across every event type it
@@ -239,6 +219,7 @@ type streamEvent struct {
 	} `json:"usage"`
 	Message struct {
 		Usage struct {
+			InputTokens  int `json:"input_tokens"`
 			OutputTokens int `json:"output_tokens"`
 		} `json:"usage"`
 	} `json:"message"`
@@ -273,6 +254,7 @@ func consume(body io.Reader, emit func(chunk []byte) error) (wire.Final, error) 
 		}
 		switch ev.Type {
 		case "message_start":
+			final.UsageIn = ev.Message.Usage.InputTokens
 			final.UsageOut = ev.Message.Usage.OutputTokens
 		case "content_block_delta":
 			// Only text deltas are output. Thinking and tool deltas carry

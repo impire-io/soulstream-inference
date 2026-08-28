@@ -16,20 +16,23 @@ func TestFrameInvariants(t *testing.T) {
 	if _, err := ContentFrame("inbox", 0, []byte("x")); err == nil {
 		t.Fatal("a zero-sequence content frame was built")
 	}
-	if _, err := OneShotReply("inbox", nil, 0, StopEnd, "m"); err == nil {
+	if _, err := OneShotReply("inbox", nil, Final{StopReason: StopEnd}, "m"); err == nil {
 		t.Fatal("an empty one-shot reply was built")
 	}
 
-	done := DoneTerminator("inbox", 3, 7, StopEnd, "m")
+	done := DoneTerminator("inbox", 3, Final{StopReason: StopEnd, UsageOut: 7, UsageIn: 4}, "m")
 	if len(done.Data) != 0 {
 		t.Fatal("a terminator carries payload")
 	}
-	errT := ErrorTerminator("inbox", 2, ErrCodeBackendUnavailable, 7)
+	if HeaderInt(done.Header, HeaderUsageIn) != 4 {
+		t.Fatal("the terminator must meter input too")
+	}
+	errT := ErrorTerminator("inbox", 2, ErrCodeBackendUnavailable, Final{UsageOut: 7, UsageIn: 3})
 	if len(errT.Data) != 0 || errT.Header.Get(HeaderStatus) != StatusError {
 		t.Fatal("error terminator malformed")
 	}
-	if HeaderInt(errT.Header, HeaderUsageOut) != 7 {
-		t.Fatal("an error terminator must meter the output that stands")
+	if HeaderInt(errT.Header, HeaderUsageOut) != 7 || HeaderInt(errT.Header, HeaderUsageIn) != 3 {
+		t.Fatal("an error terminator must meter the run that broke, both directions")
 	}
 	prog := ProgressFrame("inbox", "still working")
 	if len(prog.Data) != 0 || prog.Header.Get(HeaderStatus) != "" {

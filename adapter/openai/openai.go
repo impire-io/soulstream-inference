@@ -238,6 +238,7 @@ type chatChunk struct {
 		FinishReason string `json:"finish_reason"`
 	} `json:"choices"`
 	Usage *struct {
+		PromptTokens     int `json:"prompt_tokens"`
 		CompletionTokens int `json:"completion_tokens"`
 	} `json:"usage"`
 	Error *struct {
@@ -282,6 +283,7 @@ func consume(body io.Reader, emit func(chunk []byte) error) (wire.Final, error) 
 		// The usage chunk carries no choices; a server that reports usage
 		// per chunk instead is read the same way, last word winning.
 		if ev.Usage != nil && ev.Usage.CompletionTokens > 0 {
+			final.UsageIn = ev.Usage.PromptTokens
 			final.UsageOut = ev.Usage.CompletionTokens
 		}
 		if len(ev.Choices) == 0 {

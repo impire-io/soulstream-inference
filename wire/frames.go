@@ -30,13 +30,15 @@ func ContentFrame(inbox string, seq int, data []byte) (*nats.Msg, error) {
 }
 
 // DoneTerminator closes a stream. lastSeq names the final content frame, so
-// a caller that lost one can tell — the gap check.
-func DoneTerminator(inbox string, lastSeq, usageOut int, stopReason, model string) *nats.Msg {
+// a caller that lost one can tell — the gap check. The Final rides whole:
+// stop reason and usage both directions.
+func DoneTerminator(inbox string, lastSeq int, f Final, model string) *nats.Msg {
 	msg := nats.NewMsg(inbox)
 	msg.Header.Set(HeaderStatus, StatusDone)
 	msg.Header.Set(HeaderSeq, strconv.Itoa(lastSeq))
-	msg.Header.Set(HeaderStopReason, stopReason)
-	msg.Header.Set(HeaderUsageOut, strconv.Itoa(usageOut))
+	msg.Header.Set(HeaderStopReason, f.StopReason)
+	msg.Header.Set(HeaderUsageOut, strconv.Itoa(f.UsageOut))
+	msg.Header.Set(HeaderUsageIn, strconv.Itoa(f.UsageIn))
 	if model != "" {
 		msg.Header.Set(HeaderModel, model)
 	}
@@ -45,15 +47,16 @@ func DoneTerminator(inbox string, lastSeq, usageOut int, stopReason, model strin
 
 // ErrorTerminator abandons a stream. Nothing follows it; partial output
 // already delivered stands with the caller, marked incomplete — and
-// metered: usageOut carries whatever the generation cost before it broke,
-// because standing output that went unmetered would undercount exactly
-// the runs that need accounting most.
-func ErrorTerminator(inbox string, lastSeq int, code string, usageOut int) *nats.Msg {
+// metered: the Final beside the error carries whatever the generation
+// cost before it broke, because standing output that went unmetered would
+// undercount exactly the runs that need accounting most.
+func ErrorTerminator(inbox string, lastSeq int, code string, f Final) *nats.Msg {
 	msg := nats.NewMsg(inbox)
 	msg.Header.Set(HeaderStatus, StatusError)
 	msg.Header.Set(HeaderSeq, strconv.Itoa(lastSeq))
 	msg.Header.Set(HeaderErrorCode, code)
-	msg.Header.Set(HeaderUsageOut, strconv.Itoa(usageOut))
+	msg.Header.Set(HeaderUsageOut, strconv.Itoa(f.UsageOut))
+	msg.Header.Set(HeaderUsageIn, strconv.Itoa(f.UsageIn))
 	return msg
 }
 
@@ -68,14 +71,15 @@ func ProgressFrame(inbox, note string) *nats.Msg {
 // OneShotReply answers in a single message: the whole body, the outcome
 // headers, and deliberately no sequence number — that absence is what tells
 // the caller no terminator is coming.
-func OneShotReply(inbox string, data []byte, usageOut int, stopReason, model string) (*nats.Msg, error) {
+func OneShotReply(inbox string, data []byte, f Final, model string) (*nats.Msg, error) {
 	if len(data) == 0 {
 		return nil, errEmptyContent
 	}
 	msg := nats.NewMsg(inbox)
 	msg.Data = data
-	msg.Header.Set(HeaderStopReason, stopReason)
-	msg.Header.Set(HeaderUsageOut, strconv.Itoa(usageOut))
+	msg.Header.Set(HeaderStopReason, f.StopReason)
+	msg.Header.Set(HeaderUsageOut, strconv.Itoa(f.UsageOut))
+	msg.Header.Set(HeaderUsageIn, strconv.Itoa(f.UsageIn))
 	if model != "" {
 		msg.Header.Set(HeaderModel, model)
 	}

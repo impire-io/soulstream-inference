@@ -76,6 +76,16 @@ var (
 // dialect. The door always streams from the plane whatever the harness
 // asked for, and shapes the HTTP reply to the wish afterwards.
 func (d *Door) think(t wire.Transcript, model string) (wire.Result, error) {
+	return d.thinkStream(t, model, nil)
+}
+
+// thinkStream is think with the plane's chunks surfaced as they arrive —
+// what an SSE reply needs to actually stream instead of flattening the
+// whole answer into one delta after it exists. Pre-flight failures (no
+// messages, no route) surface before any chunk, so a handler can still
+// answer them as HTTP statuses; a plane that dies mid-stream returns with
+// the partial result and the chunks already delivered standing.
+func (d *Door) thinkStream(t wire.Transcript, model string, onChunk func([]byte) error) (wire.Result, error) {
 	planeBody, err := wire.EncodeTranscript(t)
 	if err != nil {
 		return wire.Result{}, errNoMessages
@@ -92,11 +102,33 @@ func (d *Door) think(t wire.Transcript, model string) (wire.Result, error) {
 	if timeout == 0 {
 		timeout = 120 * time.Second
 	}
-	res, err := client.Collect(d.Conn, subject, planeBody, true, timeout)
+	var res wire.Result
+	if onChunk == nil {
+		res, err = client.Collect(d.Conn, subject, planeBody, true, timeout)
+	} else {
+		res, err = client.Stream(d.Conn, subject, planeBody, timeout, onChunk)
+	}
 	if err != nil && !res.Complete && res.Text == "" {
 		return res, errNoAnswer
 	}
 	return res, nil
+}
+
+// messagesStopReason maps the plane's outcome into this dialect — the
+// inverse of the adapter's translation, so a caller whose generation hit
+// the cap is never told the model finished (short text marked complete is
+// the founding failure mode, and it must not re-enter through a door).
+func messagesStopReason(res wire.Result) string {
+	if !res.Complete {
+		return "error"
+	}
+	switch res.StopReason {
+	case wire.StopEnd, "":
+		return "end_turn"
+	case wire.StopMaxTokens:
+		return "max_tokens"
+	}
+	return res.StopReason
 }
 
 // bearerKey reads the key Chat Completions clients present. A malformed or
@@ -158,34 +190,37 @@ func (d *Door) messages(w http.ResponseWriter, r *http.Request) {
 		t.Messages = append(t.Messages, wire.Message{Role: m.Role, Text: contentText(m.Content)})
 	}
 
-	res, err := d.think(t, req.Model)
-	switch {
-	case errors.Is(err, errNoMessages):
-		writeJSONError(w, http.StatusBadRequest,
-			`{"type":"error","error":{"type":"invalid_request_error","message":"no messages"}}`)
-		return
-	case errors.Is(err, errNoRoute):
-		writeJSONError(w, http.StatusServiceUnavailable,
-			`{"type":"error","error":{"type":"api_error","message":"no route for the model name"}}`)
-		return
-	case err != nil:
-		writeJSONError(w, http.StatusServiceUnavailable,
-			`{"type":"error","error":{"type":"api_error","message":"the plane did not answer"}}`)
-		return
-	}
-
 	if !req.Stream {
+		res, err := d.think(t, req.Model)
+		switch {
+		case errors.Is(err, errNoMessages):
+			writeJSONError(w, http.StatusBadRequest,
+				`{"type":"error","error":{"type":"invalid_request_error","message":"no messages"}}`)
+			return
+		case errors.Is(err, errNoRoute):
+			writeJSONError(w, http.StatusServiceUnavailable,
+				`{"type":"error","error":{"type":"api_error","message":"no route for the model name"}}`)
+			return
+		case err != nil:
+			writeJSONError(w, http.StatusServiceUnavailable,
+				`{"type":"error","error":{"type":"api_error","message":"the plane did not answer"}}`)
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"id": "msg_realm", "type": "message", "role": "assistant",
 			"model":       req.Model,
 			"content":     []map[string]any{{"type": "text", "text": res.Text}},
-			"stop_reason": "end_turn", "stop_sequence": nil,
-			"usage": map[string]int{"input_tokens": len(t.Messages), "output_tokens": res.UsageOut},
+			"stop_reason": messagesStopReason(res), "stop_sequence": nil,
+			"usage": map[string]int{"input_tokens": res.UsageIn, "output_tokens": res.UsageOut},
 		})
 		return
 	}
 
+	// Streaming: the preamble goes out before the plane answers, and every
+	// plane chunk becomes a delta the moment it arrives — the door relays a
+	// stream, it does not flatten one. Pre-flight failures still surface as
+	// HTTP statuses because they precede the first chunk.
 	w.Header().Set("Content-Type", "text/event-stream")
 	fl, _ := w.(http.Flusher)
 	ev := func(event string, data map[string]any) {
@@ -195,18 +230,44 @@ func (d *Door) messages(w http.ResponseWriter, r *http.Request) {
 			fl.Flush()
 		}
 	}
-	ev("message_start", map[string]any{"type": "message_start", "message": map[string]any{
-		"id": "msg_realm", "type": "message", "role": "assistant", "model": req.Model,
-		"content": []any{}, "stop_reason": nil, "stop_sequence": nil,
-		"usage": map[string]int{"input_tokens": len(t.Messages), "output_tokens": 0}}})
-	ev("content_block_start", map[string]any{"type": "content_block_start", "index": 0,
-		"content_block": map[string]any{"type": "text", "text": ""}})
-	ev("content_block_delta", map[string]any{"type": "content_block_delta", "index": 0,
-		"delta": map[string]any{"type": "text_delta", "text": res.Text}})
+	started := false
+	start := func() {
+		if started {
+			return
+		}
+		started = true
+		ev("message_start", map[string]any{"type": "message_start", "message": map[string]any{
+			"id": "msg_realm", "type": "message", "role": "assistant", "model": req.Model,
+			"content": []any{}, "stop_reason": nil, "stop_sequence": nil,
+			"usage": map[string]int{"input_tokens": 0, "output_tokens": 0}}})
+		ev("content_block_start", map[string]any{"type": "content_block_start", "index": 0,
+			"content_block": map[string]any{"type": "text", "text": ""}})
+	}
+	res, err := d.thinkStream(t, req.Model, func(chunk []byte) error {
+		start()
+		ev("content_block_delta", map[string]any{"type": "content_block_delta", "index": 0,
+			"delta": map[string]any{"type": "text_delta", "text": string(chunk)}})
+		return nil
+	})
+	switch {
+	case errors.Is(err, errNoMessages):
+		writeJSONError(w, http.StatusBadRequest,
+			`{"type":"error","error":{"type":"invalid_request_error","message":"no messages"}}`)
+		return
+	case errors.Is(err, errNoRoute):
+		writeJSONError(w, http.StatusServiceUnavailable,
+			`{"type":"error","error":{"type":"api_error","message":"no route for the model name"}}`)
+		return
+	case err != nil && !started:
+		writeJSONError(w, http.StatusServiceUnavailable,
+			`{"type":"error","error":{"type":"api_error","message":"the plane did not answer"}}`)
+		return
+	}
+	start() // an empty completion still closes as a well-formed stream
 	ev("content_block_stop", map[string]any{"type": "content_block_stop", "index": 0})
 	ev("message_delta", map[string]any{"type": "message_delta",
-		"delta": map[string]any{"stop_reason": "end_turn", "stop_sequence": nil},
-		"usage": map[string]int{"output_tokens": res.UsageOut}})
+		"delta": map[string]any{"stop_reason": messagesStopReason(res), "stop_sequence": nil},
+		"usage": map[string]int{"input_tokens": res.UsageIn, "output_tokens": res.UsageOut}})
 	ev("message_stop", map[string]any{"type": "message_stop"})
 }
 
@@ -248,30 +309,31 @@ func (d *Door) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		t.Messages = append(t.Messages, wire.Message{Role: transcriptRole(m.Role), Text: contentText(m.Content)})
 	}
 
-	res, err := d.think(t, req.Model)
-	switch {
-	case errors.Is(err, errNoMessages):
-		writeJSONError(w, http.StatusBadRequest,
-			`{"error":{"type":"invalid_request_error","message":"no messages"}}`)
-		return
-	case errors.Is(err, errNoRoute):
-		writeJSONError(w, http.StatusServiceUnavailable,
-			`{"error":{"type":"api_error","message":"no route for the model name"}}`)
-		return
-	case err != nil:
-		writeJSONError(w, http.StatusServiceUnavailable,
-			`{"error":{"type":"api_error","message":"the plane did not answer"}}`)
-		return
-	}
-
 	created := time.Now().Unix()
-	usage := map[string]int{
-		"prompt_tokens":     len(t.Messages),
-		"completion_tokens": res.UsageOut,
-		"total_tokens":      len(t.Messages) + res.UsageOut,
+	usageOf := func(res wire.Result) map[string]int {
+		return map[string]int{
+			"prompt_tokens":     res.UsageIn,
+			"completion_tokens": res.UsageOut,
+			"total_tokens":      res.UsageIn + res.UsageOut,
+		}
 	}
 
 	if !req.Stream {
+		res, err := d.think(t, req.Model)
+		switch {
+		case errors.Is(err, errNoMessages):
+			writeJSONError(w, http.StatusBadRequest,
+				`{"error":{"type":"invalid_request_error","message":"no messages"}}`)
+			return
+		case errors.Is(err, errNoRoute):
+			writeJSONError(w, http.StatusServiceUnavailable,
+				`{"error":{"type":"api_error","message":"no route for the model name"}}`)
+			return
+		case err != nil:
+			writeJSONError(w, http.StatusServiceUnavailable,
+				`{"error":{"type":"api_error","message":"the plane did not answer"}}`)
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"id": "chatcmpl_realm", "object": "chat.completion",
@@ -281,11 +343,13 @@ func (d *Door) chatCompletions(w http.ResponseWriter, r *http.Request) {
 				"message":       map[string]any{"role": "assistant", "content": res.Text},
 				"finish_reason": finishReason(res),
 			}},
-			"usage": usage,
+			"usage": usageOf(res),
 		})
 		return
 	}
 
+	// Streaming: every plane chunk becomes a delta the moment it arrives —
+	// the door relays a stream, it does not flatten one.
 	w.Header().Set("Content-Type", "text/event-stream")
 	fl, _ := w.(http.Flusher)
 	chunk := func(fields map[string]any) {
@@ -306,12 +370,36 @@ func (d *Door) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		return map[string]any{"choices": []map[string]any{
 			{"index": 0, "delta": delta, "finish_reason": finish}}}
 	}
-	chunk(choice(map[string]any{"role": "assistant", "content": ""}, nil))
-	chunk(choice(map[string]any{"content": res.Text}, nil))
+	started := false
+	res, err := d.thinkStream(t, req.Model, func(c []byte) error {
+		if !started {
+			started = true
+			chunk(choice(map[string]any{"role": "assistant", "content": ""}, nil))
+		}
+		chunk(choice(map[string]any{"content": string(c)}, nil))
+		return nil
+	})
+	switch {
+	case errors.Is(err, errNoMessages):
+		writeJSONError(w, http.StatusBadRequest,
+			`{"error":{"type":"invalid_request_error","message":"no messages"}}`)
+		return
+	case errors.Is(err, errNoRoute):
+		writeJSONError(w, http.StatusServiceUnavailable,
+			`{"error":{"type":"api_error","message":"no route for the model name"}}`)
+		return
+	case err != nil && !started:
+		writeJSONError(w, http.StatusServiceUnavailable,
+			`{"error":{"type":"api_error","message":"the plane did not answer"}}`)
+		return
+	}
+	if !started {
+		chunk(choice(map[string]any{"role": "assistant", "content": ""}, nil))
+	}
 	chunk(choice(map[string]any{}, finishReason(res)))
 	// Usage travels only when asked for, the way this dialect asks.
 	if req.StreamOptions != nil && req.StreamOptions.IncludeUsage {
-		chunk(map[string]any{"choices": []map[string]any{}, "usage": usage})
+		chunk(map[string]any{"choices": []map[string]any{}, "usage": usageOf(res)})
 	}
 	_, _ = fmt.Fprintf(w, "data: [DONE]\n\n")
 	if fl != nil {

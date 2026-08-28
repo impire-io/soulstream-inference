@@ -141,7 +141,7 @@ func serveOne(nc *nats.Conn, cfg Config, adapter Adapter, req micro.Request) {
 
 	transcript, err := wire.DecodeBody(req.Data())
 	if err != nil {
-		publish(wire.ErrorTerminator(inbox, 0, wire.ErrCodeBadRequest, 0))
+		publish(wire.ErrorTerminator(inbox, 0, wire.ErrCodeBadRequest, wire.Final{}))
 		_ = nc.Flush()
 		return
 	}
@@ -163,19 +163,21 @@ func serveOne(nc *nats.Conn, cfg Config, adapter Adapter, req micro.Request) {
 		return nil
 	})
 	if err != nil {
-		publish(wire.ErrorTerminator(inbox, 0, errCode(err), final.UsageOut))
+		publish(wire.ErrorTerminator(inbox, 0, errCode(err), final))
 		_ = nc.Flush()
 		return
 	}
 	if len(buf) == 0 {
-		publish(wire.ErrorTerminator(inbox, 0, wire.ErrCodeBackendUnavailable, final.UsageOut))
+		publish(wire.ErrorTerminator(inbox, 0, wire.ErrCodeBackendUnavailable, final))
 		_ = nc.Flush()
 		return
 	}
 	// The one-shot budget is exact: the built reply's body plus its own
 	// serialized headers under max_payload. An oversized result streams
 	// regardless of the wish.
-	if msg, err := wire.OneShotReply(inbox, buf, final.UsageOut, stopOf(final), adapter.Model()); err == nil && wire.Fits(msg, maxPayload) {
+	oneShot := final
+	oneShot.StopReason = stopOf(final)
+	if msg, err := wire.OneShotReply(inbox, buf, oneShot, adapter.Model()); err == nil && wire.Fits(msg, maxPayload) {
 		publish(msg)
 		_ = nc.Flush()
 		return
@@ -189,7 +191,7 @@ func serveOne(nc *nats.Conn, cfg Config, adapter Adapter, req micro.Request) {
 		}
 		frame, err := wire.ContentFrame(inbox, seq+1, buf[off:end])
 		if err != nil {
-			publish(wire.ErrorTerminator(inbox, seq, wire.ErrCodeBackendUnavailable, final.UsageOut))
+			publish(wire.ErrorTerminator(inbox, seq, wire.ErrCodeBackendUnavailable, final))
 			_ = nc.Flush()
 			return
 		}
@@ -197,7 +199,7 @@ func serveOne(nc *nats.Conn, cfg Config, adapter Adapter, req micro.Request) {
 		publish(frame)
 		off = end
 	}
-	publish(wire.DoneTerminator(inbox, seq, final.UsageOut, stopOf(final), adapter.Model()))
+	publish(wire.DoneTerminator(inbox, seq, oneShot, adapter.Model()))
 	_ = nc.Flush()
 }
 
@@ -228,11 +230,20 @@ func streamReply(ctx context.Context, nc *nats.Conn, adapter Adapter, t wire.Tra
 	final, err := adapter.Generate(ctx, t, emit)
 	if err != nil {
 		// The partial Final beside the error meters the output that stands.
-		_ = nc.PublishMsg(wire.ErrorTerminator(inbox, seq, errCode(err), final.UsageOut))
+		_ = nc.PublishMsg(wire.ErrorTerminator(inbox, seq, errCode(err), final))
 		_ = nc.Flush()
 		return
 	}
-	_ = nc.PublishMsg(wire.DoneTerminator(inbox, seq, final.UsageOut, stopOf(final), adapter.Model()))
+	if seq == 0 {
+		// A clean finish that emitted nothing is the streamed cousin of the
+		// one-shot's empty-buffer refusal: an answer with no answer in it.
+		_ = nc.PublishMsg(wire.ErrorTerminator(inbox, 0, wire.ErrCodeBackendUnavailable, final))
+		_ = nc.Flush()
+		return
+	}
+	done := final
+	done.StopReason = stopOf(final)
+	_ = nc.PublishMsg(wire.DoneTerminator(inbox, seq, done, adapter.Model()))
 	_ = nc.Flush()
 }
 
