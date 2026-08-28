@@ -44,12 +44,16 @@ func DoneTerminator(inbox string, lastSeq, usageOut int, stopReason, model strin
 }
 
 // ErrorTerminator abandons a stream. Nothing follows it; partial output
-// already delivered stands with the caller, marked incomplete.
-func ErrorTerminator(inbox string, lastSeq int, code string) *nats.Msg {
+// already delivered stands with the caller, marked incomplete — and
+// metered: usageOut carries whatever the generation cost before it broke,
+// because standing output that went unmetered would undercount exactly
+// the runs that need accounting most.
+func ErrorTerminator(inbox string, lastSeq int, code string, usageOut int) *nats.Msg {
 	msg := nats.NewMsg(inbox)
 	msg.Header.Set(HeaderStatus, StatusError)
 	msg.Header.Set(HeaderSeq, strconv.Itoa(lastSeq))
 	msg.Header.Set(HeaderErrorCode, code)
+	msg.Header.Set(HeaderUsageOut, strconv.Itoa(usageOut))
 	return msg
 }
 

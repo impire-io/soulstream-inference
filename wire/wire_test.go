@@ -24,9 +24,12 @@ func TestFrameInvariants(t *testing.T) {
 	if len(done.Data) != 0 {
 		t.Fatal("a terminator carries payload")
 	}
-	errT := ErrorTerminator("inbox", 2, ErrCodeBackendUnavailable)
+	errT := ErrorTerminator("inbox", 2, ErrCodeBackendUnavailable, 7)
 	if len(errT.Data) != 0 || errT.Header.Get(HeaderStatus) != StatusError {
 		t.Fatal("error terminator malformed")
+	}
+	if HeaderInt(errT.Header, HeaderUsageOut) != 7 {
+		t.Fatal("an error terminator must meter the output that stands")
 	}
 	prog := ProgressFrame("inbox", "still working")
 	if len(prog.Data) != 0 || prog.Header.Get(HeaderStatus) != "" {

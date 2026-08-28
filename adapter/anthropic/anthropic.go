@@ -332,6 +332,12 @@ func statusError(resp *http.Response) error {
 		code = ErrCodeProviderAuth
 	case http.StatusTooManyRequests:
 		code = ErrCodeProviderRateLimited
+	case http.StatusBadRequest:
+		// A 400 means THIS request was refused — a rejected parameter, a
+		// transcript shape the model won't take. Another instance fails
+		// identically, so backend_unavailable would tell the caller exactly
+		// the wrong thing.
+		code = wire.ErrCodeBadRequest
 	}
 	// 529 (overloaded) and every other non-2xx land on backend_unavailable:
 	// from the plane's side they are all "this instance could not serve it".

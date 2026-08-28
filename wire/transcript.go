@@ -73,3 +73,25 @@ func (t Transcript) EffortOf() string {
 	}
 	return ""
 }
+
+// NumberParam reads a numeric parameter whichever way it arrived: a
+// decoded JSON body lands numbers as float64 while an in-process
+// transcript carries Go's own integer types. Every adapter reading a
+// numeric param needs this coercion, so it lives here once.
+func NumberParam(p Params, key string) (float64, bool) {
+	v, ok := p[key]
+	if !ok {
+		return 0, false
+	}
+	switch n := v.(type) {
+	case float64:
+		return n, true
+	case float32:
+		return float64(n), true
+	case int:
+		return float64(n), true
+	case int64:
+		return float64(n), true
+	}
+	return 0, false
+}

@@ -34,7 +34,18 @@ type Adapter interface {
 	// emitting output chunks as they exist. Returning an error abandons
 	// the reply with an error terminator carrying the code (a
 	// *wire.StreamError's code is used verbatim; any other error maps to
-	// backend_unavailable). Chunks already emitted stand with the caller.
+	// backend_unavailable). Chunks already emitted stand with the caller,
+	// and the Final returned BESIDE an error meters them — populate what
+	// is known (usage seen so far) even on the error path.
+	//
+	// Two duties every adapter carries, with nothing in the compiler to
+	// remind its author: a provider stream that ends without its own
+	// terminal marker must be refused as an error, never returned as a
+	// clean Final — short text marked complete is the exact failure the
+	// grammar exists to prevent, entering through the one door the
+	// grammar cannot watch; and the provider credential is
+	// construction-time config, never read from an environment or store
+	// inside the adapter.
 	Generate(ctx context.Context, t wire.Transcript, emit func(chunk []byte) error) (wire.Final, error)
 }
 
@@ -130,7 +141,7 @@ func serveOne(nc *nats.Conn, cfg Config, adapter Adapter, req micro.Request) {
 
 	transcript, err := wire.DecodeBody(req.Data())
 	if err != nil {
-		publish(wire.ErrorTerminator(inbox, 0, wire.ErrCodeBadRequest))
+		publish(wire.ErrorTerminator(inbox, 0, wire.ErrCodeBadRequest, 0))
 		_ = nc.Flush()
 		return
 	}
@@ -152,12 +163,12 @@ func serveOne(nc *nats.Conn, cfg Config, adapter Adapter, req micro.Request) {
 		return nil
 	})
 	if err != nil {
-		publish(wire.ErrorTerminator(inbox, 0, errCode(err)))
+		publish(wire.ErrorTerminator(inbox, 0, errCode(err), final.UsageOut))
 		_ = nc.Flush()
 		return
 	}
 	if len(buf) == 0 {
-		publish(wire.ErrorTerminator(inbox, 0, wire.ErrCodeBackendUnavailable))
+		publish(wire.ErrorTerminator(inbox, 0, wire.ErrCodeBackendUnavailable, final.UsageOut))
 		_ = nc.Flush()
 		return
 	}
@@ -178,7 +189,7 @@ func serveOne(nc *nats.Conn, cfg Config, adapter Adapter, req micro.Request) {
 		}
 		frame, err := wire.ContentFrame(inbox, seq+1, buf[off:end])
 		if err != nil {
-			publish(wire.ErrorTerminator(inbox, seq, wire.ErrCodeBackendUnavailable))
+			publish(wire.ErrorTerminator(inbox, seq, wire.ErrCodeBackendUnavailable, final.UsageOut))
 			_ = nc.Flush()
 			return
 		}
@@ -216,7 +227,8 @@ func streamReply(ctx context.Context, nc *nats.Conn, adapter Adapter, t wire.Tra
 	}
 	final, err := adapter.Generate(ctx, t, emit)
 	if err != nil {
-		_ = nc.PublishMsg(wire.ErrorTerminator(inbox, seq, errCode(err)))
+		// The partial Final beside the error meters the output that stands.
+		_ = nc.PublishMsg(wire.ErrorTerminator(inbox, seq, errCode(err), final.UsageOut))
 		_ = nc.Flush()
 		return
 	}
