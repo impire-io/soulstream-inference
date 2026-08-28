@@ -1,0 +1,57 @@
+# soulstream-inference — the mind
+
+The Soulstream realm serves its agents' thinking: a fleet of
+**stateless, single-model instances** behind capability subjects, the
+model an **instance attribute** callers resolve for (never a request
+parameter), provider credentials custodied **instance-side** so
+harnesses think **credential-free** through a small HTTP door — and the
+**record stays the only record**: the plane holds no conversation
+state, ever.
+
+Design and journey live in the ecosystem headquarters
+([impire-io/soul-hq](https://github.com/impire-io/soul-hq), design
+`02-DESIGN/soulstream-inference/0001-the-inference-plane.md`); this
+repository is the code.
+
+## The founding articles
+
+- **Stateless per request.** Full context travels in every request; any
+  instance serves any request; an instance may die mid-conversation
+  with zero effect. This is the property queue-group balancing depends
+  on, and it is non-negotiable.
+- **One instance, one model.** Subscription is the capability
+  declaration. Adding a model to the realm is starting a process.
+- **An inference capability is a realm tool.** Subjects live at
+  `SOULSTREAM.SVC.infer-<capability>`, so agent reachability rides the
+  ecosystem's capability-minting machinery with zero scope widening.
+  Agents anycast; infrastructure resolves and pins.
+- **Meaning lives in headers; emptiness selects the control plane.**
+  Content frames with strictly consecutive sequences, one empty-payload
+  terminator carrying status, stop reason, and usage. The grammar's
+  enemy is silent truncation, and its invariants refuse as protocol
+  errors.
+- **No router, no orchestration, no conversation store.** Anycast,
+  resolve, pin — anything smarter is a client. One request, one
+  generation. The record is the conversation.
+
+## What is here
+
+| Package | What it is |
+|---|---|
+| `wire` | The grammar and the body contract: headers, frame builders with enforced invariants, the per-frame payload budget, the transcript codec. |
+| `client` | The caller's side: the one `Collect` loop for every reply shape, `Resolve` over the micro discovery surface, the catalogue `Descriptor` (names, not routes). |
+| `instance` | The plane's server side: the `Adapter` seam, `Serve` registering anycast + unicast endpoints, the reply shaped by the caller's wish overruled by the payload budget. |
+| `adapter/standin` | The deterministic stand-in every hermetic gate runs against. Real providers arrive as sibling adapters (M2). |
+| `door` | The HTTP front harnesses think through: Messages-API shape, key auth, SSE + one-shot. Custodies nothing. |
+| `cmd/soulstream-inference` | `serve` (one instance), `door`, `version`. |
+
+## Gates
+
+```
+make check       # fmt tidy build test lint — hermetic, no provider anywhere
+make test-live   # the real-harness arm: claude on PATH thinks through the door
+```
+
+## License
+
+[Sustainable Use License](LICENSE).
