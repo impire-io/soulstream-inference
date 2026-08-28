@@ -24,7 +24,7 @@ test:
 # The live arm: a real harness (claude on PATH) thinks through the door.
 # Not part of the default gate — CI has no harness; a person's machine does.
 test-live:
-	SOULSTREAM_INFERENCE_LIVE=1 go test -run TestDoorLiveHarness -v ./door/
+	SOULSTREAM_INFERENCE_LIVE=1 go test -tags live -run TestDoorLiveHarness -v ./door/
 
 # The provider arm: a real credential, a real model, one answer through the
 # plane. Fails rather than skips when the key is absent — running it is a
